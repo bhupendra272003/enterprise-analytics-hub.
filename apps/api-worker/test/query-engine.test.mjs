@@ -303,3 +303,16 @@ test("GROUP BY preserves NULL distinct from empty-string values in projected res
   assert.equal(result.rows.find(r=>r.n===2).region,null);
   assert.equal(result.rows.find(r=>r.n===1).region,"");
 });
+
+test("applies the default 100-row result cap when LIMIT is omitted", () => {
+  const sample = Array.from({ length: 105 }, (_, index) => ({
+    id: String(index + 1), region: "North", sales: String(index)
+  }));
+  const result = runDatasetQuery("SELECT * FROM data", sample, columns);
+  assert.equal(result.matchedRows, 105);
+  assert.equal(result.rowCount, 100);
+  assert.equal(result.rows.length, 100);
+  assert.equal(result.truncated, true);
+  assert.equal(result.rows[0].id, "1");
+  assert.equal(result.rows[99].id, "100");
+});
