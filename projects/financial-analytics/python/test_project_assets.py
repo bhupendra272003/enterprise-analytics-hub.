@@ -161,8 +161,12 @@ class FinancialProjectAssetTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             directory = Path(temp)
             self._write_raw_export_fixture(directory)
-            with (directory / "source_tables" / "loan.csv").open("a", encoding="utf-8") as handle:
-                handle.write("tampered\\n")
+            path = directory / "source_tables" / "loan.csv"
+            original = path.read_bytes()
+            tampered = original.replace(b"sample", b"tamper", 1)
+            self.assertNotEqual(original, tampered, "fixture should contain the sample value")
+            self.assertEqual(len(original), len(tampered), "tampering must preserve byte size")
+            path.write_bytes(tampered)
             passed, detail = validate_exports.validate_raw_source_exports(directory)
             self.assertFalse(passed)
             self.assertIn("SHA-256 checksum mismatch", detail)
