@@ -1,6 +1,6 @@
 export type QueryRow = Record<string, string | number | null>;
 export function extractJoinDatasetToken(sql:string):string|null { return sql.match(/\bJOIN\s+dataset_([a-f0-9]{32})\b/i)?.[1]?.toLowerCase()||null; }
-type Condition = { column: string; operator: string; value?: string | number; valueType?: "STRING" | "NUMBER" };
+type Condition = { column: string; operator: string; value?: string | number; valueType?: "STRING" | "NUMBER"; values?: { value: string | number; valueType: "STRING" | "NUMBER" }[] };
 const cleanIdentifier = (value: string) => value.replace(/^[`"\[]|[`"\]]$/g, "");
 function maskQuotedLiterals(sql:string){let out="",quote="",i=0;while(i<sql.length){const ch=sql[i];if(quote){out+=" ";if(ch===quote){if(sql[i+1]===quote){out+=" ";i+=2;continue;}quote="";}i++;continue;}if(ch==="'"||ch==='"'){quote=ch;out+=" ";i++;continue;}out+=ch;i++;}return out;}
 function stripSqlComments(sql:string){let out="",quote="",i=0;while(i<sql.length){const ch=sql[i];if(quote){out+=ch;if(ch===quote){if(sql[i+1]===quote){out+=sql[i+1];i+=2;continue;}quote="";}i++;continue;}if(ch==="'"||ch==='"'){quote=ch;out+=ch;i++;continue;}if(ch==="-"&&sql[i+1]==="-"){while(i<sql.length&&sql[i]!=="\n"&&sql[i]!=="\r")i++;continue;}if(ch==="/"&&sql[i+1]==="*"){const end=sql.indexOf("*/",i+2);if(end===-1)throw new Error("Unterminated SQL block comment.");i=end+2;out+=" ";continue;}out+=ch;i++;}return out;}
@@ -21,7 +21,49 @@ const splitLogical = (value: string, operator: "AND" | "OR") => {
   parts.push(value.slice(start).trim());
   return parts.filter(Boolean);
 };
+function splitSqlList(source: string): string[] {
+  const parts: string[] = [];
+  let start = 0, quote = "", i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === quote) {
+        if (source[i + 1] === quote) { i += 2; continue; }
+        quote = "";
+      }
+      i++;
+      continue;
+    }
+    if (ch === "'" || ch === '"') { quote = ch; i++; continue; }
+    if (ch === "(" || ch === ")") throw new Error("Nested expressions are not supported in IN lists.");
+    if (ch === ",") { parts.push(source.slice(start, i).trim()); start = i + 1; }
+    i++;
+  }
+  if (quote) throw new Error("Unclosed quoted value in IN list.");
+  parts.push(source.slice(start).trim());
+  return parts;
+}
 function parseCondition(source: string, columns: string[]): Condition {
+  const inMatch = source.match(/^([\w\s."\x60\[\]-]+?)\s+(NOT\s+)?IN\s*\(([\s\S]*)\)$/i);
+  if (inMatch) {
+    const column = cleanIdentifier(inMatch[1].trim());
+    if (!columns.includes(column)) throw new Error("Unknown column: " + column);
+    const items = splitSqlList(inMatch[3]);
+    if (!items.length || items.some(item => !item)) throw new Error("IN list must contain one or more literals.");
+    if (items.length > 50) throw new Error("IN lists are limited to 50 literals.");
+    const values = items.map(item => {
+      const single = item.match(/^'((?:''|[^'])*)'$/);
+      const double = item.match(/^"((?:""|[^"])*)"$/);
+      if (single) return { value: single[1].replace(/''/g, "'"), valueType: "STRING" as const };
+      if (double) return { value: double[1].replace(/""/g, '"'), valueType: "STRING" as const };
+      if (/^-?\d+(?:\.\d+)?$/.test(item)) {
+        const value = Number(item);
+        if (Number.isFinite(value)) return { value, valueType: "NUMBER" as const };
+      }
+      throw new Error("IN lists accept quoted text or finite numeric literals only.");
+    });
+    return { column, operator: inMatch[2] ? "NOT IN" : "IN", values };
+  }
   const nullMatch = source.match(/^([\w\s."`\[\]-]+?)\s+IS\s+(NOT\s+)?NULL$/i);
   if (nullMatch) {
     const column = cleanIdentifier(nullMatch[1].trim());
@@ -37,6 +79,11 @@ function parseCondition(source: string, columns: string[]): Condition {
 }
 function compareCondition(row: QueryRow, condition: Condition): boolean {
   const raw = row[condition.column];
+  if (condition.operator === "IN" || condition.operator === "NOT IN") {
+    if (raw === null || raw === undefined) return false;
+    const matched = (condition.values || []).some(candidate => compareCondition(row, { column: condition.column, operator: "=", value: candidate.value, valueType: candidate.valueType }));
+    return condition.operator === "IN" ? matched : !matched;
+  }
   if (condition.operator === "IS NULL") return raw === null || raw === undefined;
   if (condition.operator === "IS NOT NULL") return raw !== null && raw !== undefined;
   const left = raw === null || raw === undefined ? "" : raw;

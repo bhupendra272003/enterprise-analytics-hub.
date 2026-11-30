@@ -316,3 +316,32 @@ test("applies the default 100-row result cap when LIMIT is omitted", () => {
   assert.equal(result.rows[0].id, "1");
   assert.equal(result.rows[99].id, "100");
 });
+
+test("supports IN and NOT IN with quoted text and numeric literals", () => {
+  const sample = [
+    { id: "1", region: "North", sales: "100" },
+    { id: "2", region: "South", sales: "250" },
+    { id: "3", region: "North", sales: "175" },
+    { id: "4", region: null, sales: "50" }
+  ];
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE region IN ('North', 'South') ORDER BY id", sample, columns).rows, [{id:"1"},{id:"2"},{id:"3"}]);
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE sales NOT IN (100, 175) ORDER BY id", sample, columns).rows, [{id:"2"},{id:"4"}]);
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE region IN ('North') AND sales > 100 ORDER BY id", sample, columns).rows, [{id:"3"}]);
+});
+
+test("IN lists preserve quoted commas, escaped quotes and keyword text", () => {
+  const sample = [
+    { id: "1", region: "O'Brien, North", sales: "10" },
+    { id: "2", region: "SELECT", sales: "20" },
+    { id: "3", region: "South", sales: "30" }
+  ];
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE region IN ('O''Brien, North', 'SELECT') ORDER BY id", sample, columns).rows, [{id:"1"},{id:"2"}]);
+});
+
+test("rejects empty, NULL, expression and oversized IN lists", () => {
+  assert.throws(() => runDatasetQuery("SELECT id FROM data WHERE region IN ()", rows, columns), /IN list/);
+  assert.throws(() => runDatasetQuery("SELECT id FROM data WHERE region IN (NULL)", rows, columns), /quoted text or finite numeric/);
+  assert.throws(() => runDatasetQuery("SELECT id FROM data WHERE region IN (SELECT region)", rows, columns), /quoted text or finite numeric/);
+  const oversized = Array.from({length:51},(_,i)=>String(i)).join(", ");
+  assert.throws(() => runDatasetQuery("SELECT id FROM data WHERE id IN ("+oversized+")", rows, columns), /50 literals/);
+});
