@@ -8,7 +8,7 @@ Not yet implemented: editable workbook cells, persistent formulas, cross-page fo
 
 ## SQL Studio
 
-SQL Studio runs against private, organization-scoped CSV datasets. It is not a MySQL server or a complete MySQL dialect. The Worker supports one read-only SELECT statement, projected columns and DISTINCT, COUNT/SUM/AVG/MIN/MAX, WHERE comparisons, IN/NOT IN (up to 50 text or numeric literals), LIKE, IS NULL/IS NOT NULL, AND/OR predicates, GROUP BY, ORDER BY and LIMIT (maximum 500 returned rows). INNER JOIN and LEFT JOIN can combine the selected dataset with one other dataset in the same organization; joined intermediate rows are capped at 100,000. Writes and multi-statement SQL are rejected.
+SQL Studio runs against private, organization-scoped CSV datasets. It is not a MySQL server or a complete MySQL dialect. The Worker supports one read-only SELECT statement, projected columns and DISTINCT, COUNT/SUM/AVG/MIN/MAX, WHERE comparisons, IN/NOT IN (up to 50 text or numeric literals), LIKE, IS NULL/IS NOT NULL, AND/OR predicates, GROUP BY, multi-column ORDER BY (each column may specify ASC or DESC) and LIMIT (maximum 500 returned rows). INNER JOIN and LEFT JOIN can combine the selected dataset with one other dataset in the same organization; joined intermediate rows are capped at 100,000. Writes and multi-statement SQL are rejected.
 
 Synchronous source processing is limited to 256 KiB. Background SQL jobs support datasets up to 10 MiB, but results still use the bounded query engine and result preview. Query outputs can be saved as new private Vyron datasets and shared through dataset handoffs. They are not downloaded to the device.
 
