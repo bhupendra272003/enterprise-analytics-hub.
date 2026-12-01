@@ -366,3 +366,8 @@ test("supports multiple ORDER BY columns with independent directions", () => {
 test("rejects unknown columns in multi-column ORDER BY", () => {
   assert.throws(() => runDatasetQuery("SELECT id FROM data ORDER BY id, unknown", rows, columns), /Unknown ORDER BY column/);
 });
+
+test("resolves dataset column names case-insensitively in SELECT, WHERE and GROUP BY", () => {
+  const result = runDatasetQuery("SELECT Region, SUM(Sales) AS total FROM data WHERE REGION IN ('North') GROUP BY region ORDER BY TOTAL DESC", rows, columns);
+  assert.deepEqual(result.rows, [{ Region: "North", total: 275 }]);
+});
