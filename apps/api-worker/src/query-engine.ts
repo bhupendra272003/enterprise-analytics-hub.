@@ -160,7 +160,7 @@ export function runDatasetQuery(sql: string, sourceRows: QueryRow[], sourceColum
   const masked=maskQuotedLiterals(statement);
   if (masked.includes(";") || !/^SELECT\b/i.test(masked)) throw new Error("Only one read-only SELECT statement is allowed.");
   if (/\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|PRAGMA|VACUUM|INTO|UNION|WITH|RECURSIVE)\b/i.test(masked)) throw new Error("This SQL Studio supports read-only SELECT queries only.");
-  const match = statement.match(/^SELECT\s+([\s\S]+?)\s+FROM\s+([\w-]+)(?:\s+WHERE\s+([\s\S]+?))?(?:\s+GROUP\s+BY\s+([\w."`\[\]-]+(?:\s*,\s*[\w."`\[\]-]+)*))?(?:\s+HAVING\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\w."`\[\]-]+)(?:\s+(ASC|DESC))?)?(?:\s+LIMIT\s+(\d+))?$/i);
+  const match = statement.match(/^SELECT\s+([\s\S]+?)\s+FROM\s+([\w-]+)(?:\s+WHERE\s+([\s\S]+?))?(?:\s+GROUP\s+BY\s+([\w."`\[\]-]+(?:\s*,\s*[\w."`\[\]-]+)*))?(?:\s+HAVING\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\w."`\[\]-]+(?:\s+(?:ASC|DESC))?(?:\s*,\s*[\w."`\[\]-]+(?:\s+(?:ASC|DESC))?)*))?(?:\s+LIMIT\s+(\d+))?$/i);
   if (!match) throw new Error("Use SELECT columns FROM data with optional WHERE, GROUP BY, HAVING, ORDER BY and LIMIT clauses.");
   if (!["data","dataset","records"].includes(match[2].toLowerCase())) throw new Error("FROM must reference the selected dataset as data.");
   const selectClause=match[1].trim(),distinct=/^DISTINCT\b/i.test(selectClause);
@@ -172,7 +172,7 @@ export function runDatasetQuery(sql: string, sourceRows: QueryRow[], sourceColum
   const groupColumns = match[4] ? match[4].split(",").map(v=>cleanIdentifier(v.trim())) : [];
   if (groupColumns.some(c=>!sourceColumns.includes(c))) throw new Error("GROUP BY contains an unknown column.");
   const having = match[5] ? splitLogical(match[5],"OR").map(group=>splitLogical(group,"AND").map(value=>parseHavingCondition(value,projections))) : [];
-  const limit = match[8] ? Number(match[8]) : 100;
+  const limit = match[7] ? Number(match[7]) : 100;
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("LIMIT must be between 1 and 500.");
   const filteredRows = sourceRows.filter(row => !where.length || where.some(group => group.every(condition => compareCondition(row, condition))));
   const matchedRows = filteredRows.length;
@@ -215,16 +215,25 @@ export function runDatasetQuery(sql: string, sourceRows: QueryRow[], sourceColum
   }
   if(having.length&&!groupColumns.length)throw new Error("HAVING requires a GROUP BY clause.");
   if(having.length)result=result.filter(row=>having.some(group=>group.every(condition=>compareCondition(row,condition))));
-  const orderBy = match[6] ? cleanIdentifier(match[6]) : "";
-  if (orderBy) {
-    const projection = projections.find(p=>p.kind==="column"&&(p.alias.toLowerCase()===orderBy.toLowerCase()||p.column.toLowerCase()===orderBy.toLowerCase())||p.kind==="aggregate"&&p.alias.toLowerCase()===orderBy.toLowerCase());
-    const outputKey = resultColumns.find(c=>c.toLowerCase()===orderBy.toLowerCase()) || (projection?.kind==="column"||projection?.kind==="aggregate"?projection.alias:"");
-    if (!outputKey) throw new Error("Unknown ORDER BY column: " + orderBy);
-    const direction = match[7]?.toUpperCase()==="DESC" ? -1 : 1;
+  const orderBy = match[6] ? match[6].split(",").map(term => {
+    const parsed = term.trim().match(/^([\w."`\[\]-]+)(?:\s+(ASC|DESC))?$/i);
+    if (!parsed) throw new Error("Unsupported ORDER BY term: " + term);
+    return { column: cleanIdentifier(parsed[1]), direction: parsed[2]?.toUpperCase()==="DESC" ? -1 : 1 };
+  }) : [];
+  if (orderBy.length) {
+    const resolved = orderBy.map(term => {
+      const projection = projections.find(p=>p.kind==="column"&&(p.alias.toLowerCase()===term.column.toLowerCase()||p.column.toLowerCase()===term.column.toLowerCase())||p.kind==="aggregate"&&p.alias.toLowerCase()===term.column.toLowerCase());
+      const outputKey = resultColumns.find(c=>c.toLowerCase()===term.column.toLowerCase()) || (projection?.kind==="column"||projection?.kind==="aggregate"?projection.alias:"");
+      if (!outputKey) throw new Error("Unknown ORDER BY column: " + term.column);
+      return { outputKey, direction: term.direction };
+    });
     result = result.slice().sort((a,b)=>{
-      const av=a[outputKey]??"",bv=b[outputKey]??"",an=Number(av),bn=Number(bv);
-      const cmp=String(av).trim()!==""&&String(bv).trim()!==""&&Number.isFinite(an)&&Number.isFinite(bn)?an-bn:String(av).localeCompare(String(bv));
-      return direction*cmp;
+      for (const term of resolved) {
+        const av=a[term.outputKey]??"",bv=b[term.outputKey]??"",an=Number(av),bn=Number(bv);
+        const cmp=String(av).trim()!==""&&String(bv).trim()!==""&&Number.isFinite(an)&&Number.isFinite(bn)?an-bn:String(av).localeCompare(String(bv));
+        if (cmp) return term.direction*cmp;
+      }
+      return 0;
     });
   }
   const rows = hasAggregates || groupColumns.length ? result.slice(0,limit) : result.slice(0,limit);
