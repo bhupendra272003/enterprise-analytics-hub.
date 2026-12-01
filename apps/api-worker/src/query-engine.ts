@@ -118,8 +118,9 @@ function parseProjection(source: string, columns: string[]) {
     }
     const col = item.match(/^([\w."`\[\]-]+)(?:\s+AS\s+([\w-]+))?$/i);
     if (!col) throw new Error("Unsupported SELECT expression: " + item);
-    const column = resolveColumn(col[1], columns);
-    return { kind: "column" as const, column, alias: col[2] || column };
+    const rawColumn = cleanIdentifier(col[1]);
+    const column = resolveColumn(rawColumn, columns);
+    return { kind: "column" as const, column, alias: col[2] || rawColumn };
   });
 }
 function parseHavingCondition(source: string, projections: ReturnType<typeof parseProjection>): Condition {
