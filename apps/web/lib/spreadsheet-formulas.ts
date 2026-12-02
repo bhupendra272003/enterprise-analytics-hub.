@@ -45,6 +45,13 @@ function numeric(values: unknown[]): number[] {
   return values.filter(v => v !== null && v !== undefined && String(v).trim() !== "").map(Number).filter(Number.isFinite);
 }
 
+function distinctKey(value: unknown): string | null {
+  if (value === null || value === undefined || String(value).trim() === "") return null;
+  const text = String(value).trim();
+  const number = Number(text);
+  return Number.isFinite(number) ? "number:" + number : "text:" + text.toLocaleLowerCase();
+}
+
 function criterionMatches(value: unknown, criterion: string): boolean {
   const raw = criterion.trim();
   const op = raw.match(/^(>=|<=|<>|>|<|=)\s*(.*)$/);
@@ -71,7 +78,7 @@ export function evaluateSpreadsheetFormula(formula: string, rows: SpreadsheetRow
   const source = formula.trim();
   if (!source.startsWith("=")) throw new Error("Start a formula with =, for example =SUM(B2:B51).");
   const match = source.slice(1).match(/^([A-Z]+)\((.*)\)$/i);
-  if (!match) throw new Error("Supported formulas: SUM, AVERAGE, COUNT, COUNTA, COUNTBLANK, MIN, MAX, SUMIF, COUNTIF, AVERAGEIF, SUMIFS, COUNTIFS, AVERAGEIFS, VLOOKUP, XLOOKUP, INDEX and MATCH, plus text and numeric functions.");
+  if (!match) throw new Error("Supported formulas: SUM, AVERAGE, MEDIAN, COUNTUNIQUE, COUNT, COUNTA, COUNTBLANK, MIN, MAX, SUMIF, COUNTIF, AVERAGEIF, SUMIFS, COUNTIFS, AVERAGEIFS, VLOOKUP, XLOOKUP, INDEX and MATCH, plus text and numeric functions.");
   const name = match[1].toUpperCase(), args = splitArgs(match[2]);
   const range = (arg: string) => readRange(arg, rows, columns);
   const scalar = (arg: string): unknown => {
@@ -82,6 +89,18 @@ export function evaluateSpreadsheetFormula(formula: string, rows: SpreadsheetRow
     if (/^\$?[A-Z]{1,3}\$?\d+$/i.test(value)) return range(value)[0] ?? "";
     throw new Error("Use a quoted text, number, boolean or single cell reference for this argument.");
   };
+  if (name === "COUNTUNIQUE") {
+    if (args.length !== 1) throw new Error("COUNTUNIQUE expects one cell range.");
+    const keys = range(args[0]).map(distinctKey).filter((key): key is string => key !== null);
+    return String(new Set(keys).size);
+  }
+  if (name === "MEDIAN") {
+    if (args.length !== 1) throw new Error("MEDIAN expects one cell range.");
+    const values = numeric(range(args[0])).sort((a,b)=>a-b);
+    if (!values.length) return "0";
+    const middle = Math.floor(values.length / 2);
+    return String(values.length % 2 ? values[middle] : values[middle-1] / 2 + values[middle] / 2);
+  }
   if (["SUM","AVERAGE","COUNT","COUNTA","MIN","MAX"].includes(name)) {
     if (args.length !== 1) throw new Error(name + " expects one cell range.");
     const values = range(args[0]), nums = numeric(values);
