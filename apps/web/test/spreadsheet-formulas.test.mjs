@@ -102,11 +102,12 @@ test("supports bounded MEDIAN and COUNTUNIQUE for analyst summaries", () => {
     { Region: "north", Sales: "20" },
     { Region: "  ", Sales: "" },
     { Region: "South", Sales: "not numeric" },
-    { Region: "South", Sales: "40" }
+    { Region: "South", Sales: "40" },
+    { Region: "South", Sales: "60" }
   ];
   const sampleCalc = formula => evaluateSpreadsheetFormula(formula, sample, columns);
-  assert.equal(sampleCalc("=COUNTUNIQUE(A2:A6)"), "2");
-  assert.equal(sampleCalc("=MEDIAN(B2:B6)"), "30");
+  assert.equal(sampleCalc("=COUNTUNIQUE(A2:A7)"), "2");
+  assert.equal(sampleCalc("=MEDIAN(B2:B7)"), "30");
   assert.equal(sampleCalc("=MEDIAN(B2:B4)"), "15");
   assert.equal(sampleCalc("=MEDIAN(B4:B4)"), "0");
   assert.throws(() => calc("=MEDIAN(B2:B5,C2:C5)"), /one cell range/);
