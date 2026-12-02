@@ -345,3 +345,29 @@ test("rejects empty, NULL, expression and oversized IN lists", () => {
   const oversized = Array.from({length:51},(_,i)=>String(i)).join(", ");
   assert.throws(() => runDatasetQuery("SELECT id FROM data WHERE id IN ("+oversized+")", rows, columns), /50 literals/);
 });
+
+
+test("supports multiple ORDER BY columns with independent directions", () => {
+  const sample = [
+    { id: "1", region: "North", sales: "100" },
+    { id: "2", region: "South", sales: "250" },
+    { id: "3", region: "North", sales: "175" },
+    { id: "4", region: "South", sales: "50" }
+  ];
+  const result = runDatasetQuery("SELECT region AS zone, sales AS amount FROM data ORDER BY zone ASC, amount DESC", sample, columns);
+  assert.deepEqual(result.rows, [
+    { zone: "North", amount: "175" },
+    { zone: "North", amount: "100" },
+    { zone: "South", amount: "250" },
+    { zone: "South", amount: "50" }
+  ]);
+});
+
+test("rejects unknown columns in multi-column ORDER BY", () => {
+  assert.throws(() => runDatasetQuery("SELECT id FROM data ORDER BY id, unknown", rows, columns), /Unknown ORDER BY column/);
+});
+
+test("resolves dataset column names case-insensitively in SELECT, WHERE and GROUP BY", () => {
+  const result = runDatasetQuery("SELECT Region, SUM(Sales) AS total FROM data WHERE REGION IN ('North') GROUP BY region ORDER BY TOTAL DESC", rows, columns);
+  assert.deepEqual(result.rows, [{ Region: "North", total: 275 }]);
+});

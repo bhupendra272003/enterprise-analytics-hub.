@@ -2,6 +2,7 @@ export type QueryRow = Record<string, string | number | null>;
 export function extractJoinDatasetToken(sql:string):string|null { return sql.match(/\bJOIN\s+dataset_([a-f0-9]{32})\b/i)?.[1]?.toLowerCase()||null; }
 type Condition = { column: string; operator: string; value?: string | number; valueType?: "STRING" | "NUMBER"; values?: { value: string | number; valueType: "STRING" | "NUMBER" }[] };
 const cleanIdentifier = (value: string) => value.replace(/^[`"\[]|[`"\]]$/g, "");
+function resolveColumn(name: string, columns: string[]) { const cleaned = cleanIdentifier(name); const actual = columns.find(column => column.toLowerCase() === cleaned.toLowerCase()); if (!actual) throw new Error("Unknown column: " + cleaned); return actual; }
 function maskQuotedLiterals(sql:string){let out="",quote="",i=0;while(i<sql.length){const ch=sql[i];if(quote){out+=" ";if(ch===quote){if(sql[i+1]===quote){out+=" ";i+=2;continue;}quote="";}i++;continue;}if(ch==="'"||ch==='"'){quote=ch;out+=" ";i++;continue;}out+=ch;i++;}return out;}
 function stripSqlComments(sql:string){let out="",quote="",i=0;while(i<sql.length){const ch=sql[i];if(quote){out+=ch;if(ch===quote){if(sql[i+1]===quote){out+=sql[i+1];i+=2;continue;}quote="";}i++;continue;}if(ch==="'"||ch==='"'){quote=ch;out+=ch;i++;continue;}if(ch==="-"&&sql[i+1]==="-"){while(i<sql.length&&sql[i]!=="\n"&&sql[i]!=="\r")i++;continue;}if(ch==="/"&&sql[i+1]==="*"){const end=sql.indexOf("*/",i+2);if(end===-1)throw new Error("Unterminated SQL block comment.");i=end+2;out+=" ";continue;}out+=ch;i++;}return out;}
 const splitLogical = (value: string, operator: "AND" | "OR") => {
@@ -46,8 +47,7 @@ function splitSqlList(source: string): string[] {
 function parseCondition(source: string, columns: string[]): Condition {
   const inMatch = source.match(/^([\w\s."\x60\[\]-]+?)\s+(NOT\s+)?IN\s*\(([\s\S]*)\)$/i);
   if (inMatch) {
-    const column = cleanIdentifier(inMatch[1].trim());
-    if (!columns.includes(column)) throw new Error("Unknown column: " + column);
+    const column = resolveColumn(inMatch[1].trim(), columns);
     const items = splitSqlList(inMatch[3]);
     if (!items.length || items.some(item => !item)) throw new Error("IN list must contain one or more literals.");
     if (items.length > 50) throw new Error("IN lists are limited to 50 literals.");
@@ -66,14 +66,12 @@ function parseCondition(source: string, columns: string[]): Condition {
   }
   const nullMatch = source.match(/^([\w\s."`\[\]-]+?)\s+IS\s+(NOT\s+)?NULL$/i);
   if (nullMatch) {
-    const column = cleanIdentifier(nullMatch[1].trim());
-    if (!columns.includes(column)) throw new Error("Unknown column: " + column);
+    const column = resolveColumn(nullMatch[1].trim(), columns);
     return { column, operator: nullMatch[2] ? "IS NOT NULL" : "IS NULL" };
   }
   const match = source.match(/^([\w\s."`\[\]-]+?)\s*(>=|<=|<>|!=|=|>|<|LIKE)\s*(?:'((?:''|[^'])*)'|("(?:[^"]|"")*")|(-?\d+(?:\.\d+)?))$/i);
   if (!match) throw new Error("Unsupported WHERE condition: " + source);
-  const column = cleanIdentifier(match[1].trim());
-  if (!columns.includes(column)) throw new Error("Unknown column: " + column);
+  const column = resolveColumn(match[1].trim(), columns);
   const value = match[3] !== undefined ? match[3].replace(/''/g, "'") : match[4] !== undefined ? match[4].slice(1,-1).replace(/""/g,'"') : Number(match[5]);
   return { column, operator: match[2].toUpperCase(), value, valueType: match[3] !== undefined || match[4] !== undefined ? "STRING" : "NUMBER" };
 }
@@ -112,17 +110,17 @@ function parseProjection(source: string, columns: string[]) {
     if (item === "*") return { kind: "all" as const };
     const agg = item.match(/^(COUNT|SUM|AVG|MIN|MAX)\s*\(\s*(DISTINCT\s+)?(\*|[\w."`\[\]-]+)\s*\)(?:\s+AS\s+([\w-]+))?$/i);
     if (agg) {
-      const fn = agg[1].toUpperCase(), distinct = !!agg[2], column = cleanIdentifier(agg[3]);
-      if (distinct && (fn !== "COUNT" || column === "*")) throw new Error("DISTINCT is supported only with COUNT(column).");
-      if (column !== "*" && !columns.includes(column)) throw new Error("Unknown column: " + column);
+      const fn = agg[1].toUpperCase(), distinct = !!agg[2], rawColumn = cleanIdentifier(agg[3]);
+      if (distinct && (fn !== "COUNT" || rawColumn === "*")) throw new Error("DISTINCT is supported only with COUNT(column).");
+      const column = rawColumn === "*" ? "*" : resolveColumn(rawColumn, columns);
       const defaultAlias = fn.toLowerCase() + (distinct ? "_distinct_" : (column === "*" ? "" : "_")) + (column === "*" ? "" : column);
       return { kind: "aggregate" as const, fn, column, distinct, alias: agg[4] || defaultAlias };
     }
     const col = item.match(/^([\w."`\[\]-]+)(?:\s+AS\s+([\w-]+))?$/i);
     if (!col) throw new Error("Unsupported SELECT expression: " + item);
-    const column = cleanIdentifier(col[1]);
-    if (!columns.includes(column)) throw new Error("Unknown column: " + column);
-    return { kind: "column" as const, column, alias: col[2] || column };
+    const rawColumn = cleanIdentifier(col[1]);
+    const column = resolveColumn(rawColumn, columns);
+    return { kind: "column" as const, column, alias: col[2] || rawColumn };
   });
 }
 function parseHavingCondition(source: string, projections: ReturnType<typeof parseProjection>): Condition {
@@ -160,7 +158,7 @@ export function runDatasetQuery(sql: string, sourceRows: QueryRow[], sourceColum
   const masked=maskQuotedLiterals(statement);
   if (masked.includes(";") || !/^SELECT\b/i.test(masked)) throw new Error("Only one read-only SELECT statement is allowed.");
   if (/\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|ATTACH|DETACH|PRAGMA|VACUUM|INTO|UNION|WITH|RECURSIVE)\b/i.test(masked)) throw new Error("This SQL Studio supports read-only SELECT queries only.");
-  const match = statement.match(/^SELECT\s+([\s\S]+?)\s+FROM\s+([\w-]+)(?:\s+WHERE\s+([\s\S]+?))?(?:\s+GROUP\s+BY\s+([\w."`\[\]-]+(?:\s*,\s*[\w."`\[\]-]+)*))?(?:\s+HAVING\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\w."`\[\]-]+)(?:\s+(ASC|DESC))?)?(?:\s+LIMIT\s+(\d+))?$/i);
+  const match = statement.match(/^SELECT\s+([\s\S]+?)\s+FROM\s+([\w-]+)(?:\s+WHERE\s+([\s\S]+?))?(?:\s+GROUP\s+BY\s+([\w."`\[\]-]+(?:\s*,\s*[\w."`\[\]-]+)*))?(?:\s+HAVING\s+([\s\S]+?))?(?:\s+ORDER\s+BY\s+([\w."`\[\]-]+(?:\s+(?:ASC|DESC))?(?:\s*,\s*[\w."`\[\]-]+(?:\s+(?:ASC|DESC))?)*))?(?:\s+LIMIT\s+(\d+))?$/i);
   if (!match) throw new Error("Use SELECT columns FROM data with optional WHERE, GROUP BY, HAVING, ORDER BY and LIMIT clauses.");
   if (!["data","dataset","records"].includes(match[2].toLowerCase())) throw new Error("FROM must reference the selected dataset as data.");
   const selectClause=match[1].trim(),distinct=/^DISTINCT\b/i.test(selectClause);
@@ -169,10 +167,9 @@ export function runDatasetQuery(sql: string, sourceRows: QueryRow[], sourceColum
   if(new Set(outputAliases).size!==outputAliases.length)throw new Error("SELECT output aliases must be unique (case-insensitive).");
   if(distinct&&projections.some(p=>p.kind==="aggregate"))throw new Error("DISTINCT aggregate expressions are not supported; use a grouped query.");
   const where = match[3] ? splitLogical(match[3],"OR").map(group=>splitLogical(group,"AND").map(v=>parseCondition(v, sourceColumns))) : [];
-  const groupColumns = match[4] ? match[4].split(",").map(v=>cleanIdentifier(v.trim())) : [];
-  if (groupColumns.some(c=>!sourceColumns.includes(c))) throw new Error("GROUP BY contains an unknown column.");
+  const groupColumns = match[4] ? match[4].split(",").map(v=>resolveColumn(v.trim(), sourceColumns)) : [];
   const having = match[5] ? splitLogical(match[5],"OR").map(group=>splitLogical(group,"AND").map(value=>parseHavingCondition(value,projections))) : [];
-  const limit = match[8] ? Number(match[8]) : 100;
+  const limit = match[7] ? Number(match[7]) : 100;
   if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw new Error("LIMIT must be between 1 and 500.");
   const filteredRows = sourceRows.filter(row => !where.length || where.some(group => group.every(condition => compareCondition(row, condition))));
   const matchedRows = filteredRows.length;
@@ -215,16 +212,25 @@ export function runDatasetQuery(sql: string, sourceRows: QueryRow[], sourceColum
   }
   if(having.length&&!groupColumns.length)throw new Error("HAVING requires a GROUP BY clause.");
   if(having.length)result=result.filter(row=>having.some(group=>group.every(condition=>compareCondition(row,condition))));
-  const orderBy = match[6] ? cleanIdentifier(match[6]) : "";
-  if (orderBy) {
-    const projection = projections.find(p=>p.kind==="column"&&(p.alias.toLowerCase()===orderBy.toLowerCase()||p.column.toLowerCase()===orderBy.toLowerCase())||p.kind==="aggregate"&&p.alias.toLowerCase()===orderBy.toLowerCase());
-    const outputKey = resultColumns.find(c=>c.toLowerCase()===orderBy.toLowerCase()) || (projection?.kind==="column"||projection?.kind==="aggregate"?projection.alias:"");
-    if (!outputKey) throw new Error("Unknown ORDER BY column: " + orderBy);
-    const direction = match[7]?.toUpperCase()==="DESC" ? -1 : 1;
+  const orderBy = match[6] ? match[6].split(",").map(term => {
+    const parsed = term.trim().match(/^([\w."`\[\]-]+)(?:\s+(ASC|DESC))?$/i);
+    if (!parsed) throw new Error("Unsupported ORDER BY term: " + term);
+    return { column: cleanIdentifier(parsed[1]), direction: parsed[2]?.toUpperCase()==="DESC" ? -1 : 1 };
+  }) : [];
+  if (orderBy.length) {
+    const resolved = orderBy.map(term => {
+      const projection = projections.find(p=>p.kind==="column"&&(p.alias.toLowerCase()===term.column.toLowerCase()||p.column.toLowerCase()===term.column.toLowerCase())||p.kind==="aggregate"&&p.alias.toLowerCase()===term.column.toLowerCase());
+      const outputKey = resultColumns.find(c=>c.toLowerCase()===term.column.toLowerCase()) || (projection?.kind==="column"||projection?.kind==="aggregate"?projection.alias:"");
+      if (!outputKey) throw new Error("Unknown ORDER BY column: " + term.column);
+      return { outputKey, direction: term.direction };
+    });
     result = result.slice().sort((a,b)=>{
-      const av=a[outputKey]??"",bv=b[outputKey]??"",an=Number(av),bn=Number(bv);
-      const cmp=String(av).trim()!==""&&String(bv).trim()!==""&&Number.isFinite(an)&&Number.isFinite(bn)?an-bn:String(av).localeCompare(String(bv));
-      return direction*cmp;
+      for (const term of resolved) {
+        const av=a[term.outputKey]??"",bv=b[term.outputKey]??"",an=Number(av),bn=Number(bv);
+        const cmp=String(av).trim()!==""&&String(bv).trim()!==""&&Number.isFinite(an)&&Number.isFinite(bn)?an-bn:String(av).localeCompare(String(bv));
+        if (cmp) return term.direction*cmp;
+      }
+      return 0;
     });
   }
   const rows = hasAggregates || groupColumns.length ? result.slice(0,limit) : result.slice(0,limit);
