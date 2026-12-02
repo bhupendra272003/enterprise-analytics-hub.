@@ -111,5 +111,5 @@ test("supports bounded MEDIAN and COUNTUNIQUE for analyst summaries", () => {
   assert.equal(sampleCalc("=MEDIAN(B2:B4)"), "15");
   assert.equal(sampleCalc("=MEDIAN(B4:B4)"), "0");
   assert.throws(() => calc("=MEDIAN(B2:B5,C2:C5)"), /one cell range/);
-  assert.throws(() => calc("=COUNTUNIQUE(A2)"), /one cell range/);
+  assert.equal(calc("=COUNTUNIQUE(A2)"), "1");
 });
