@@ -14,7 +14,7 @@ const splitLogical = (value: string, operator: "AND" | "OR") => {
     if(char==="'"||char==='"'){quote=char;i++;continue;}
     if(char==="("){depth++;i++;continue;}
     if(char===")"){depth=Math.max(0,depth-1);i++;continue;}
-    if(depth===0&&operator==="AND"&&/^BETWEEN\\b/i.test(value.slice(i))&&(i===0||/\\s/.test(value[i-1]))){betweenPending=true;i+=7;continue;}
+    if(depth===0&&operator==="AND"&&/^BETWEEN\b/i.test(value.slice(i))&&(i===0||/\s/.test(value[i-1]))){betweenPending=true;i+=7;continue;}
     if(depth===0&&value.slice(i,i+operator.length).toUpperCase()===operator&&(i===0||/\\s/.test(value[i-1]))&&(i+operator.length===value.length||/\\s/.test(value[i+operator.length]))){
       if(operator==="AND"&&betweenPending){betweenPending=false;i+=operator.length;continue;}
       parts.push(value.slice(start,i).trim());i+=operator.length;start=i;continue;
@@ -66,7 +66,7 @@ function parseCondition(source: string, columns: string[]): Condition {
     });
     return { column, operator: inMatch[2] ? "NOT IN" : "IN", values };
   }
-  const betweenMatch = source.match(/^([\\w\\s."\x60\\[\\]-]+?)\\s+(NOT\\s+)?BETWEEN\\s+('(?:''|[^'])*'|"(?:[^"]|"")*"|-?\\d+(?:\\.\\d+)?)\\s+AND\\s+('(?:''|[^'])*'|"(?:[^"]|"")*"|-?\\d+(?:\\.\\d+)?)$/i);
+  const betweenMatch = source.match(/^([\w\s."\x60\[\]-]+?)\s+(NOT\s+)?BETWEEN\s+('(?:''|[^'])*'|"(?:[^"]|"")*"|-?\d+(?:\.\d+)?)\s+AND\s+('(?:''|[^'])*'|"(?:[^"]|"")*"|-?\d+(?:\.\d+)?)$/i);
   if (betweenMatch) {
     const column = resolveColumn(betweenMatch[1].trim(), columns);
     const parseBound = (item: string) => {
