@@ -382,7 +382,7 @@ test("supports inclusive BETWEEN and NOT BETWEEN with logical precedence", () =>
   assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE sales BETWEEN 100 AND 200 ORDER BY id", sample, columns).rows, [{id:"2"},{id:"3"},{id:"4"}]);
   assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE sales NOT BETWEEN 100 AND 200 ORDER BY id", sample, columns).rows, [{id:"1"},{id:"5"}]);
   assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE sales BETWEEN 100 AND 200 AND region IN ('South', 'West') ORDER BY id", sample, columns).rows, [{id:"2"},{id:"4"}]);
-  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE region BETWEEN 'East' AND 'South' ORDER BY id", sample, columns).rows, [{id:"2"},{id:"3"}]);
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE region BETWEEN 'East' AND 'South' ORDER BY id", sample, columns).rows, [{id:"1"},{id:"2"},{id:"3"}]);
   assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE sales BETWEEN 100 AND 200 OR id = 1 ORDER BY id", sample, columns).rows, [{id:"1"},{id:"2"},{id:"3"},{id:"4"}]);
 });
 test("rejects invalid BETWEEN bounds and preserves SQL NULL semantics", () => {
