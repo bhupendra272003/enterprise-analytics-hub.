@@ -93,3 +93,23 @@ test("lookup functions reject approximate matching and mismatched ranges", () =>
   assert.throws(() => calc('=MATCH("North",A2:A5,1)'), /exact match type 0/);
   assert.throws(() => calc('=INDEX(B2:B5,99)'), /outside/);
 });
+
+test("supports bounded MEDIAN and COUNTUNIQUE for analyst summaries", () => {
+  assert.equal(calc("=MEDIAN(B2:B5)"), "150");
+  assert.equal(calc("=COUNTUNIQUE(A2:A5)"), "3");
+  const sample = [
+    { Region: "North", Sales: "10" },
+    { Region: "north", Sales: "20" },
+    { Region: "  ", Sales: "" },
+    { Region: "South", Sales: "not numeric" },
+    { Region: "South", Sales: "40" },
+    { Region: "South", Sales: "60" }
+  ];
+  const sampleCalc = formula => evaluateSpreadsheetFormula(formula, sample, columns);
+  assert.equal(sampleCalc("=COUNTUNIQUE(A2:A7)"), "2");
+  assert.equal(sampleCalc("=MEDIAN(B2:B7)"), "30");
+  assert.equal(sampleCalc("=MEDIAN(B2:B4)"), "15");
+  assert.equal(sampleCalc("=MEDIAN(B4:B4)"), "0");
+  assert.throws(() => calc("=MEDIAN(B2:B5,C2:C5)"), /one cell range/);
+  assert.equal(calc("=COUNTUNIQUE(A2)"), "1");
+});
