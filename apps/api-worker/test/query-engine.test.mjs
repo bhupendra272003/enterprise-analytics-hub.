@@ -371,3 +371,22 @@ test("resolves dataset column names case-insensitively in SELECT, WHERE and GROU
   const result = runDatasetQuery("SELECT Region, SUM(Sales) AS total FROM data WHERE REGION IN ('North') GROUP BY region ORDER BY TOTAL DESC", rows, columns);
   assert.deepEqual(result.rows, [{ Region: "North", total: 275 }]);
 });
+test("supports inclusive BETWEEN and NOT BETWEEN with logical precedence", () => {
+  const sample = [
+    { id: "1", region: "North", sales: "50" },
+    { id: "2", region: "South", sales: "100" },
+    { id: "3", region: "East", sales: "150" },
+    { id: "4", region: "West", sales: "200" },
+    { id: "5", region: null, sales: "250" }
+  ];
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE sales BETWEEN 100 AND 200 ORDER BY id", sample, columns).rows, [{id:"2"},{id:"3"},{id:"4"}]);
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE sales NOT BETWEEN 100 AND 200 ORDER BY id", sample, columns).rows, [{id:"1"},{id:"5"}]);
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE sales BETWEEN 100 AND 200 AND region IN ('South', 'West') ORDER BY id", sample, columns).rows, [{id:"2"},{id:"4"}]);
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE region BETWEEN 'East' AND 'South' ORDER BY id", sample, columns).rows, [{id:"1"},{id:"2"},{id:"3"}]);
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE sales BETWEEN 100 AND 200 OR id = 1 ORDER BY id", sample, columns).rows, [{id:"1"},{id:"2"},{id:"3"},{id:"4"}]);
+});
+test("rejects invalid BETWEEN bounds and preserves SQL NULL semantics", () => {
+  assert.throws(() => runDatasetQuery("SELECT id FROM data WHERE sales BETWEEN NULL AND 200", rows, columns), /Unsupported WHERE condition/);
+  const sample = [{id:"1",region:"A",sales:null},{id:"2",region:"B",sales:"10"}];
+  assert.deepEqual(runDatasetQuery("SELECT id FROM data WHERE sales NOT BETWEEN 1 AND 20", sample, columns).rows, []);
+});
