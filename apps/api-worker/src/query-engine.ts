@@ -7,14 +7,16 @@ function maskQuotedLiterals(sql:string){let out="",quote="",i=0;while(i<sql.leng
 function stripSqlComments(sql:string){let out="",quote="",i=0;while(i<sql.length){const ch=sql[i];if(quote){out+=ch;if(ch===quote){if(sql[i+1]===quote){out+=sql[i+1];i+=2;continue;}quote="";}i++;continue;}if(ch==="'"||ch==='"'){quote=ch;out+=ch;i++;continue;}if(ch==="-"&&sql[i+1]==="-"){while(i<sql.length&&sql[i]!=="\n"&&sql[i]!=="\r")i++;continue;}if(ch==="/"&&sql[i+1]==="*"){const end=sql.indexOf("*/",i+2);if(end===-1)throw new Error("Unterminated SQL block comment.");i=end+2;out+=" ";continue;}out+=ch;i++;}return out;}
 const splitLogical = (value: string, operator: "AND" | "OR") => {
   const parts: string[] = [];
-  let start=0,quote="",depth=0,i=0;
+  let start=0,quote="",depth=0,i=0,betweenPending=false;
   while(i<value.length){
     const char=value[i];
     if(quote){if(char===quote){if(value[i+1]===quote){i+=2;continue;}quote="";}i++;continue;}
     if(char==="'"||char==='"'){quote=char;i++;continue;}
     if(char==="("){depth++;i++;continue;}
     if(char===")"){depth=Math.max(0,depth-1);i++;continue;}
+    if(depth===0&&operator==="AND"&&/^BETWEEN\b/i.test(value.slice(i))&&(i===0||/\s/.test(value[i-1]))){betweenPending=true;i+=7;continue;}
     if(depth===0&&value.slice(i,i+operator.length).toUpperCase()===operator&&(i===0||/\s/.test(value[i-1]))&&(i+operator.length===value.length||/\s/.test(value[i+operator.length]))){
+      if(operator==="AND"&&betweenPending){betweenPending=false;i+=operator.length;continue;}
       parts.push(value.slice(start,i).trim());i+=operator.length;start=i;continue;
     }
     i++;
@@ -64,6 +66,20 @@ function parseCondition(source: string, columns: string[]): Condition {
     });
     return { column, operator: inMatch[2] ? "NOT IN" : "IN", values };
   }
+  const betweenMatch = source.match(/^([\w\s."\x60\[\]-]+?)\s+(NOT\s+)?BETWEEN\s+('(?:''|[^'])*'|"(?:[^"]|"")*"|-?\d+(?:\.\d+)?)\s+AND\s+('(?:''|[^'])*'|"(?:[^"]|"")*"|-?\d+(?:\.\d+)?)$/i);
+  if (betweenMatch) {
+    const column = resolveColumn(betweenMatch[1].trim(), columns);
+    const parseBound = (item: string) => {
+      const single = item.match(/^'((?:''|[^'])*)'$/);
+      const double = item.match(/^"((?:""|[^"])*)"$/);
+      if (single) return { value: single[1].replace(/''/g, "'"), valueType: "STRING" as const };
+      if (double) return { value: double[1].replace(/""/g, '"'), valueType: "STRING" as const };
+      const value = Number(item);
+      if (Number.isFinite(value)) return { value, valueType: "NUMBER" as const };
+      throw new Error("BETWEEN bounds must be quoted text or finite numeric literals.");
+    };
+    return { column, operator: betweenMatch[2] ? "NOT BETWEEN" : "BETWEEN", values: [parseBound(betweenMatch[3]), parseBound(betweenMatch[4])] };
+  }
   const nullMatch = source.match(/^([\w\s."`\[\]-]+?)\s+IS\s+(NOT\s+)?NULL$/i);
   if (nullMatch) {
     const column = resolveColumn(nullMatch[1].trim(), columns);
@@ -81,6 +97,14 @@ function compareCondition(row: QueryRow, condition: Condition): boolean {
     if (raw === null || raw === undefined) return false;
     const matched = (condition.values || []).some(candidate => compareCondition(row, { column: condition.column, operator: "=", value: candidate.value, valueType: candidate.valueType }));
     return condition.operator === "IN" ? matched : !matched;
+  }
+  if (condition.operator === "BETWEEN" || condition.operator === "NOT BETWEEN") {
+    if (raw === null || raw === undefined) return false;
+    const bounds = condition.values || [];
+    const within = bounds.length === 2 &&
+      compareCondition(row, { column: condition.column, operator: ">=", value: bounds[0].value, valueType: bounds[0].valueType }) &&
+      compareCondition(row, { column: condition.column, operator: "<=", value: bounds[1].value, valueType: bounds[1].valueType });
+    return condition.operator === "BETWEEN" ? within : !within;
   }
   if (condition.operator === "IS NULL") return raw === null || raw === undefined;
   if (condition.operator === "IS NOT NULL") return raw !== null && raw !== undefined;
